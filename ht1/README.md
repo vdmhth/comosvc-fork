@@ -2,8 +2,8 @@
 
 | Step | Script | Notes |
 |---|---|---|
-| Features | `ht1/extract.py` | 48 kHz lead vocals in, one compact `.npz` per singer out (about 0.5 GB per hour of audio) |
-| Teacher | `ht1/train.py --stage teacher` | batch 48, LR 1e-4 halved every 100k steps, AdamW, weight decay 0 |
+| Features (optional) | `ht1/extract.py` | 48 kHz lead vocals in, one compact `.npz` per singer out (about 0.5 GB per hour of audio) |
+| Teacher | `ht1/train.py --stage teacher --audio ...` (computes the features itself) or `--features ...` | batch 48, LR 1e-4 halved every 100k steps, AdamW, weight decay 0 |
 | Student | `ht1/train.py --stage como --teacher ...` | distillation to 1 step, LR 5e-5 |
 | Convert | `ht1/convert.py` | list of wav, target, key |
 | Test | `python ht1/tests/test_against_original.py` | CPU, no downloads: features and batches equal the original preprocessing and loader |

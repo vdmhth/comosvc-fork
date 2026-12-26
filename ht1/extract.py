@@ -64,7 +64,7 @@ def shift_of(cid, peak, seed):
     return rng.uniform(-1, max_shift), rng.uniform(-5, 5)
 
 
-def gpu_features(wav, wav16, f0, vol_shift, keyshift, cv, mel_of, volume_of, device):
+def gpu_features(wav, wav16, f0, vol_shift, keyshift, cv, mel_of, volume_of, device, to_numpy=True):
     import torch
     import mel_processing
     audio = torch.from_numpy(wav)[None]
@@ -76,11 +76,13 @@ def gpu_features(wav, wav16, f0, vol_shift, keyshift, cv, mel_of, volume_of, dev
     mel_processing.hann_window.clear()   # one window per random key shift would pile up
     out = dict(units=units.half(), mel=mel.half(), aug_mel=aug.half(),
                volume=volume_of(on_dev), aug_vol=volume_of(on_dev * gain))
-    out = {k: v.cpu().numpy() for k, v in out.items()}
-    out["f0"] = f0
+    if to_numpy:
+        out = {k: v.cpu().numpy() for k, v in out.items()}
+    out["f0"] = f0 if to_numpy else torch.from_numpy(f0).to(device)
     n = len(f0)
     assert all(len(out[k]) == n for k in ("mel", "aug_mel", "volume", "aug_vol")), {k: v.shape for k, v in out.items()}
-    assert all(np.isfinite(v).all() for v in out.values()), "non-finite feature"
+    if to_numpy:
+        assert all(np.isfinite(v).all() for v in out.values()), "non-finite feature"
     return out
 
 

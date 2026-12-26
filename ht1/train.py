@@ -114,7 +114,10 @@ def samples(model, feats, vocoder, out, sampling_steps):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", choices=DEFAULT, required=True)
-    ap.add_argument("--features", nargs="+", required=True)
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--audio", nargs="+", help="separated 48 kHz vocals: features are computed at the start of the session")
+    src.add_argument("--features", nargs="+", help="output of extract.py")
+    ap.add_argument("--workers", type=int, help="CPU processes for --audio, default all cores")
     ap.add_argument("--clips", required=True)
     ap.add_argument("--assets", required=True)
     ap.add_argument("--out", default="logs")
@@ -138,7 +141,6 @@ def main():
     out = Path(args.out) / args.stage
     out.mkdir(parents=True, exist_ok=True)
     link_assets(args.assets)
-    torch.manual_seed(args.seed)
     if args.device != "cpu":
         torch.set_float32_matmul_precision("high")
         torch.backends.cudnn.benchmark = True
@@ -149,27 +151,34 @@ def main():
     cfg = make_config(spk, batch_size=args.batch, amp_dtype=args.amp, max_steps=args.steps, **{DEFAULT[args.stage]["key"]: args.lr})
     utils.save_config(out / "config.yaml", json.loads(json.dumps(cfg)))
     (out / "args.json").write_text(json.dumps(vars(args), indent=1))
-    feats = Features(args.features, rows, spk, args.device)
+    # refuse a wrong checkpoint before spending GPU time on features
+    last = newest([out, *args.resume], args.stage)
+    if not teacher and not args.teacher:
+        sys.exit("--stage como needs --teacher")
+    for p in filter(None, (last, None if teacher else args.teacher)):
+        same_list(torch.load(p, map_location="cpu", weights_only=True, mmap=True), p, clips_sha)
+    if args.audio:
+        feats = Features.from_audio(args.audio, rows, spk, args.assets, args.device, args.workers)
+    else:
+        feats = Features.from_files(args.features, rows, spk, args.device)
     print(f"{len(feats.clips('train'))} train + {len(feats.clips('val'))} val clips, {len(spk)} singers, "
           f"{feats.gb:.1f} GB on {args.device}, {time.time() - begin:.0f}s", flush=True)
     if feats.missing:
         print(f"WARNING: {len(feats.missing)} clips of the list have no features: {feats.missing[:10]}", flush=True)
+        if len(feats.missing) > 0.005 * len(rows):
+            sys.exit("Too many clips are missing.")
 
+    torch.manual_seed(args.seed)      # after the features: same start whichever way they were loaded
     model = build(cfg, teacher)
     if not teacher:
-        if not args.teacher:
-            sys.exit("--stage como needs --teacher")
-        same_list(torch.load(args.teacher, map_location="cpu", weights_only=True, mmap=True), args.teacher, clips_sha)
         utils.load_teacher_model_with_pitch(model, args.teacher)
     model.to(args.device).train()
     # as in the authors' train.py, distillation only updates the denoiser
     params = list(model.parameters() if teacher else model.decoder.denoise_fn.parameters())
-    opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=0)
+    opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=0, fused=args.device != "cpu")
     step = 0
-    last = newest([out, *args.resume], args.stage)
     if last:
         ck = torch.load(last, map_location=args.device, weights_only=True)
-        same_list(ck, last, clips_sha)
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
         step = ck["global_step"]
@@ -186,6 +195,7 @@ def main():
     if not log.exists():
         log.write_text("step,lr,loss,val,train_probe,steps_per_s\n")
     run, seen, t0, s0, stop = 0.0, 0, time.time(), step, False
+    first = step
     data = feats.batches("train", args.batch, 2, args.seed, step)
     while step < args.steps and not stop:
         lr = args.lr * 0.5 ** (step // 100000)
@@ -199,6 +209,8 @@ def main():
         run = run + loss.detach()
         seen += 1
         if step % args.log_every == 0:
+            if step - first == 500:
+                print(f"speed {500 / (time.time() - t0):.1f} step/s, about {(args.steps - step) * (time.time() - t0) / 500 / 3600:.1f} h left", flush=True)
             stop = time.time() - begin > args.hours * 3600 - 600
             if not math.isfinite(float(run)):
                 sys.exit(f"loss is not finite at step {step}; last.pt is still good")

@@ -56,7 +56,14 @@ def main():
 
     # ---- compare whole clips
     from ht1.data import Features
-    feats = Features(["features"], rows, spk, "cpu")
+    feats = Features.from_files(["features"], rows, spk, "cpu")
+    live = Features.from_audio(["audio"], rows, spk, "assets", "cpu", workers=2)
+    for k in feats.x:       # computed at the start of training = read from extract.py's files
+        assert feats.x[k].shape == live.x[k].shape and torch.allclose(feats.x[k].float(), live.x[k].float(), atol=4e-3), k
+    for k in ("frame", "n_frames", "unit", "n_units", "key", "sid"):
+        assert torch.equal(getattr(feats, k), getattr(live, k)), k
+    assert (feats.id == live.id).all() and (feats.role == live.role).all()
+    print("OK live features")
     where = {c: i for i, c in enumerate(feats.id)}
     worst = {}
     for p in files:
