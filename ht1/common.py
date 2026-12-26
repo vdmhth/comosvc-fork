@@ -22,6 +22,11 @@ def read_clips(path, roles=("train", "val")):
     return rows
 
 
+def sha256(path):
+    import hashlib
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
 def speakers(rows):
     """Speaker ids are fixed by the sorted names of the training singers."""
     return {s: i for i, s in enumerate(sorted({r["singer"] for r in rows if r["role"] == "train"}))}

@@ -50,6 +50,13 @@ def newest(roots, stage):
     return max((p for r in roots for p in Path(r).rglob("last.pt") if p.parent.name == stage), key=step, default=None)
 
 
+def same_speakers(ckpt, spk):
+    """Speaker ids are positions in the singer list, so a checkpoint only fits the list it was trained on."""
+    cfg = Path(ckpt).parent / "config.yaml"
+    if cfg.exists() and dict(utils.load_config(cfg)["spk"]) != spk:
+        sys.exit(f"{ckpt} was trained on another singer list (older split). Detach it and start again.")
+
+
 def save(path, step, model, opt=None):
     d = dict(global_step=step, model=model.state_dict())
     if opt is not None:
@@ -152,6 +159,7 @@ def main():
     if not teacher:
         if not args.teacher:
             sys.exit("--stage como needs --teacher")
+        same_speakers(args.teacher, spk)
         utils.load_teacher_model_with_pitch(model, args.teacher)
     model.to(args.device).train()
     # as in the authors' train.py, distillation only updates the denoiser
@@ -160,6 +168,7 @@ def main():
     step = 0
     last = newest([out, *args.resume], args.stage)
     if last:
+        same_speakers(last, spk)
         ck = torch.load(last, map_location=args.device, weights_only=True)
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])

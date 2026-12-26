@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ht1.common import HOP, SR, SR_CV, balanced_parts, find_wavs, read_clips
+from ht1.common import HOP, SR, SR_CV, balanced_parts, find_wavs, read_clips, sha256
 
 
 def load_clip(path):
@@ -174,7 +174,7 @@ def main():
     pool.close()
     have = {p.stem for d in [out, *args.done] for p in Path(d).rglob("*.npz")}
     left = [s for s in singers if s not in have]
-    report = dict(part=args.part, parts=args.parts, singers=singers, left=left, skipped=bad, almost_unvoiced=quiet, seed=args.seed)
+    report = dict(part=args.part, parts=args.parts, singers=singers, left=left, skipped=bad, almost_unvoiced=quiet, clips_sha256=sha256(args.clips), seed=args.seed)
     (out / f"report_part{args.part}.json").write_text(json.dumps(report, indent=1))
     print(f"left: {left or 'none'} | skipped clips: {len(bad)}", flush=True)
 
