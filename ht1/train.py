@@ -24,7 +24,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import utils
 from ComoSVC import ComoSVC
-from ht1.common import HOP, SR, make_config, read_clips, speakers
+from ht1.common import HOP, SR, make_config, read_clips, sha256, speakers
 from ht1.data import Features
 
 DEFAULT = {"teacher": dict(steps=300000, lr=1e-4, amp="bf16", key="lr"),
@@ -50,15 +50,14 @@ def newest(roots, stage):
     return max((p for r in roots for p in Path(r).rglob("last.pt") if p.parent.name == stage), key=step, default=None)
 
 
-def same_speakers(ckpt, spk):
-    """Speaker ids are positions in the singer list, so a checkpoint only fits the list it was trained on."""
-    cfg = Path(ckpt).parent / "config.yaml"
-    if cfg.exists() and dict(utils.load_config(cfg)["spk"]) != spk:
-        sys.exit(f"{ckpt} was trained on another singer list (older split). Detach it and start again.")
+def same_list(ck, path, clips_sha):
+    """Speaker ids and held-out songs both follow the clip list, so a checkpoint only continues its own list."""
+    if ck.get("clips_sha256") != clips_sha:
+        sys.exit(f"{path} was trained on another clip list (older split, or SKIP_SILENT changed). Detach it and start again.")
 
 
-def save(path, step, model, opt=None):
-    d = dict(global_step=step, model=model.state_dict())
+def save(path, step, model, clips_sha, opt=None):
+    d = dict(global_step=step, clips_sha256=clips_sha, model=model.state_dict())
     if opt is not None:
         d["optimizer"] = opt.state_dict()
     torch.save(d, str(path) + ".tmp")
@@ -146,6 +145,7 @@ def main():
 
     rows = read_clips(args.clips)
     spk = speakers(rows)
+    clips_sha = sha256(args.clips)
     cfg = make_config(spk, batch_size=args.batch, amp_dtype=args.amp, max_steps=args.steps, **{DEFAULT[args.stage]["key"]: args.lr})
     utils.save_config(out / "config.yaml", json.loads(json.dumps(cfg)))
     (out / "args.json").write_text(json.dumps(vars(args), indent=1))
@@ -159,7 +159,7 @@ def main():
     if not teacher:
         if not args.teacher:
             sys.exit("--stage como needs --teacher")
-        same_speakers(args.teacher, spk)
+        same_list(torch.load(args.teacher, map_location="cpu", weights_only=True, mmap=True), args.teacher, clips_sha)
         utils.load_teacher_model_with_pitch(model, args.teacher)
     model.to(args.device).train()
     # as in the authors' train.py, distillation only updates the denoiser
@@ -168,8 +168,8 @@ def main():
     step = 0
     last = newest([out, *args.resume], args.stage)
     if last:
-        same_speakers(last, spk)
         ck = torch.load(last, map_location=args.device, weights_only=True)
+        same_list(ck, last, clips_sha)
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
         step = ck["global_step"]
@@ -211,9 +211,9 @@ def main():
             print(f"step {step}/{args.steps} | lr {lr:g} | loss {float(run) / seen:.4f} | val {v * k:.4f} | "
                   f"train probe {p * k:.4f} | {sps:.1f} step/s | left {(args.steps - step) / sps / 3600:.1f} h", flush=True)
             run, seen = 0.0, 0
-            save(out / "last.pt", step, model, opt)
+            save(out / "last.pt", step, model, clips_sha, opt)
             if step % args.keep_every == 0 or step == args.steps:
-                save(out / f"model_{step}.pt", step, model)
+                save(out / f"model_{step}.pt", step, model, clips_sha)
                 if vocoder is None:
                     from Vocoder import Vocoder
                     vocoder = Vocoder("m4-gan", "m4singer_hifigan/model_ckpt_steps_1970000.ckpt", device=args.device)
