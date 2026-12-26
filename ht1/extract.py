@@ -130,7 +130,7 @@ def main():
     voc = Vocoder("m4-gan", str(Path(args.assets) / "m4singer_hifigan/model_ckpt_steps_1970000.ckpt"), device=device)
     assert (voc.vocoder_sample_rate, voc.vocoder_hop_size, voc.dimension) == (SR, HOP, 80)
     volume_of = utils.Volume_Extractor(HOP).extract
-    audio_done, bad = 0.0, []
+    audio_done, bad, quiet = 0.0, [], []
     for i, s in enumerate(todo):
         if time.time() - start > args.hours * 3600:
             print("Time is up. Attach this output with --done and run again.", flush=True)
@@ -141,8 +141,6 @@ def main():
         for cid, res, err in pool.imap(_job, [(c, wavs[c]) for c in dur], chunksize=2):
             if err is None and abs(len(res[0]) / SR - dur[cid]) > 0.05:
                 err = f"length {len(res[0]) / SR:.2f}s, manifest says {dur[cid]:.2f}s"
-            if err is None and res[3] < 0.05:
-                err = "almost no voiced frame (silent clip?)"
             if err is None:
                 wav, wav16, f0, voiced = res
                 vs, ks = shift_of(cid, float(np.abs(wav).max()), args.seed)
@@ -156,6 +154,9 @@ def main():
                 continue
             for k, v in x.items():
                 keep.setdefault(k, []).append(v)
+            if voiced < 0.05:    # kept: leaving clips out is decided at training time, for all models alike
+                quiet.append(cid)
+                print(f"  note: {cid} has almost no voiced frame", flush=True)
             meta.append((cid, len(f0), len(x["units"]), ks, vs, voiced))
             audio_done += dur[cid]
         pack = {k: np.concatenate(v) for k, v in keep.items()}
@@ -173,7 +174,7 @@ def main():
     pool.close()
     have = {p.stem for d in [out, *args.done] for p in Path(d).rglob("*.npz")}
     left = [s for s in singers if s not in have]
-    report = dict(part=args.part, parts=args.parts, singers=singers, left=left, skipped=bad, seed=args.seed)
+    report = dict(part=args.part, parts=args.parts, singers=singers, left=left, skipped=bad, almost_unvoiced=quiet, seed=args.seed)
     (out / f"report_part{args.part}.json").write_text(json.dumps(report, indent=1))
     print(f"left: {left or 'none'} | skipped clips: {len(bad)}", flush=True)
 
