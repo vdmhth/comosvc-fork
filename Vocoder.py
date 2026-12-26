@@ -76,21 +76,18 @@ class M4GAN(torch.nn.Module):
     def load_checkpoint(self, filepath, device):
         assert os.path.isfile(filepath)
         print("Loading '{}'".format(filepath))
-        checkpoint_dict = torch.load(filepath, map_location=device)
+        checkpoint_dict = torch.load(filepath, map_location=device, weights_only=False)
         print("Complete.")
         return checkpoint_dict
 
     
     def forward(self, mel, f0):
-        if torch.cuda.is_available():
-            ckpt_dict = torch.load(self.model_path, map_location=self.device)
-        else:
-            ckpt_dict = torch.load(self.model_path, map_location=torch.device("cpu"))
-        state = ckpt_dict["state_dict"]["model_gen"]
-        self.model = HifiGanGenerator(self.h).to(self.device)
-        self.model.load_state_dict(state, strict=True)
-        self.model.remove_weight_norm()
-        self.model = self.model.eval()
+        if self.model is None:  # load once, not once per clip
+            ckpt_dict = torch.load(self.model_path, map_location="cpu", weights_only=False)
+            self.model = HifiGanGenerator(self.h)
+            self.model.load_state_dict(ckpt_dict["state_dict"]["model_gen"], strict=True)
+            self.model.remove_weight_norm()
+            self.model = self.model.eval().to(self.device)
         c = mel.transpose(2, 1)
         y = self.model(c,f0).view(-1)
 

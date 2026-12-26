@@ -202,7 +202,7 @@ def load_model(
         else:
             path_pt = path+'best.pt'
         print(' [*] restoring model from', path_pt)
-        ckpt = torch.load(path_pt, map_location=torch.device(device))
+        ckpt = torch.load(path_pt, map_location=torch.device(device), weights_only=False)
         global_step = ckpt['global_step']
         model.load_state_dict(ckpt['model'], strict=False)
         if ckpt.get("optimizer") is not None:
@@ -220,7 +220,7 @@ def get_network_paras_amount(model_dict):
 
 
 def load_teacher_model(model,checkpoint_dir):
-    model_resumed = torch.load(checkpoint_dir)
+    model_resumed = torch.load(checkpoint_dir, map_location='cpu', weights_only=False)
     model.load_state_dict(model_resumed['model'],strict=False)
  
     model.decoder.denoise_fn_ema = copy.deepcopy(model.decoder.denoise_fn) 
@@ -229,8 +229,8 @@ def load_teacher_model(model,checkpoint_dir):
 
 
 def load_teacher_model_with_pitch(model,checkpoint_dir):
-    model_resumed = torch.load(checkpoint_dir)
-    model_pe_resumed = torch.load('./m4singer_pe/model_ckpt_steps_280000.ckpt')['state_dict']
+    model_resumed = torch.load(checkpoint_dir, map_location='cpu', weights_only=False)
+    model_pe_resumed = torch.load('./m4singer_pe/model_ckpt_steps_280000.ckpt', map_location='cpu', weights_only=False)['state_dict']
     prefix_in_ckpt ='model'
     model_pe_resumed = {k[len(prefix_in_ckpt) + 1:]: v for k, v in model_pe_resumed.items()
                       if k.startswith(f'{prefix_in_ckpt}.')}

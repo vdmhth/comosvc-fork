@@ -1,7 +1,6 @@
 import torch
 import numpy as np
 import pyworld
-from fairseq import checkpoint_utils
 
 
 class SpeechEncoder(object):
@@ -25,6 +24,7 @@ class ContentVec768L12(SpeechEncoder):
         super().__init__()
         print("load model(s) from {}".format(vec_path))
         self.hidden_dim = 768
+        from fairseq import checkpoint_utils
         models, saved_cfg, task = checkpoint_utils.load_model_ensemble_and_task(
           [vec_path],
           suffix="",
